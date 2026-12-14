@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.1
+
+- Update the chat renderer to PixiJS 8.23.0 and the in-app updater to Tauri Updater 2.14.1.
+- Update the cookie library to 0.18.3. The security issue fixed in this version does not affect Windows.
+
 ## 2.1.0
 
 - Add a compact restart icon in the video's top-right corner to reconnect the Twitch player and discard accumulated buffering. Playback restarts muted. Exit Twitch fullscreen to use the icon.
