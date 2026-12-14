@@ -290,11 +290,15 @@ impl Shared {
         if n == 0 {
             return;
         }
-        let _ = self
-            .outbound_pending
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
-                Some(cur.saturating_sub(n))
-            });
+        let mut cur = self.outbound_pending.load(Ordering::Acquire);
+        while let Err(actual) = self.outbound_pending.compare_exchange_weak(
+            cur,
+            cur.saturating_sub(n),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            cur = actual;
+        }
     }
 
     /// Install a JS Channel; returns generation so unsubscribe can ignore stale clears.
@@ -584,6 +588,20 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outbound_release_preserves_capacity_and_saturates_at_zero() {
+        let shared = Shared::new();
+        assert!(shared.try_reserve_outbound(2));
+        assert!(shared.try_reserve_outbound(2));
+        shared.release_outbound(0);
+        assert!(!shared.try_reserve_outbound(2));
+        shared.release_outbound(1);
+        assert!(shared.try_reserve_outbound(2));
+        assert!(!shared.try_reserve_outbound(2));
+        shared.release_outbound(usize::MAX);
+        assert!(shared.try_reserve_outbound(1));
+    }
 
     #[test]
     fn set_channel_requires_active_hub() {
