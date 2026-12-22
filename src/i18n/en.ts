@@ -22,6 +22,7 @@ export const en = {
   "auth.paste.label": "Chatterino login code",
   "auth.import": "Paste code",
   "auth.device.code": "code: {code}",
+  "auth.sessionExpired": "Your Twitch session expired or access was revoked. Sign in again.",
   "auth.device.pasteHint":
     "Sign in at chatterino.com/client_login, copy the line, and paste it here",
   "auth.menu.settings": "Settings",

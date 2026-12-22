@@ -3137,9 +3137,10 @@ async function boot(): Promise<void> {
     const scopesGap = Boolean(info.scopesIncomplete) && signed && !pending;
     const scopesGapEnv = scopesGap && info.fromEnv;
     const scopesGapDevice = scopesGap && !info.fromEnv;
-    signinBtn.hidden = (signed && !scopesGapDevice) || pending;
+    const expired = info.message === "auth.sessionExpired";
+    signinBtn.hidden = (signed && !scopesGapDevice && !expired) || pending;
     signinBtn.disabled = pending || authActions.operation === "start";
-    signinBtn.textContent = scopesGapDevice ? t("auth.scopes.reloginBtn") : t("auth.signin");
+    signinBtn.textContent = scopesGapDevice || expired ? t("auth.scopes.reloginBtn") : t("auth.signin");
     // Настройки: рядом с «Войти» без сессии; в меню chip когда вошли.
     settingsBtn.hidden = showChip;
     // Pending: «Отмена»; signed idle — logout только через chip-меню.
@@ -3158,6 +3159,9 @@ async function boot(): Promise<void> {
       deviceEl.hidden = false;
       deviceEl.textContent =
         info.message || t("auth.device.pasteHint");
+    } else if (expired) {
+      deviceEl.hidden = false;
+      deviceEl.textContent = t("auth.sessionExpired");
     } else if (scopesGapEnv) {
       deviceEl.hidden = false;
       deviceEl.textContent = t("auth.scopes.env");

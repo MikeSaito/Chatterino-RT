@@ -458,6 +458,13 @@ fixtureWindow.__fixture = {
     check(!document.querySelector("#pinned-message-host, #poll-panel-host, #chat-context-pin"), "removed Twitch controls are absent");
     check(document.querySelector("#usercard-pin") && document.querySelector("#replythread-pin"), "local popup pinning is still available");
     await switchTo("alpha");
+    const prompt = document.querySelector<HTMLElement>("#auth-device")!;
+    const signIn = document.querySelector<HTMLButtonElement>("#auth-signin")!;
+    await emit("chat:auth", { canSend: false, fromEnv: false, message: "auth.sessionExpired" });
+    await until(() => !prompt.hidden && !signIn.hidden);
+    check(/sign in again|войдите снова/i.test(prompt.textContent ?? ""), "expired session prompts for sign-in");
+    await emit("chat:auth", { canSend: true, login: "fixture", fromEnv: false, scopesIncomplete: false });
+    await until(() => Boolean(prompt.hidden && signIn.hidden));
     await checkSearchSetting();
     checks.push("context-menu search follows the default and custom engine settings");
     type("alpha original");

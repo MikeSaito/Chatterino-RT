@@ -44,6 +44,7 @@ pub struct AuthInner {
     pub pending_user_code: Option<String>,
     pub pending_paste: bool,
     pub poll_gen: u64,
+    validation: std::sync::Arc<tokio::sync::Notify>,
     pub last_message: Option<String>,
     /// Token scopes missing vs DEVICE_SCOPES (AutoMod, warnings, shared moderation).
     pub scopes_incomplete: bool,
@@ -213,14 +214,32 @@ pub fn init(app: &AppHandle, shared: &Shared) -> Result<(), String> {
         apply_store(&mut inner, store);
     }
     emit(app, shared);
-    let app_chk = app.clone();
-    let shared_chk = shared.clone();
+    let app = app.clone();
+    let shared = shared.clone();
     tauri::async_runtime::spawn(async move {
-        verify_disk(app_chk.clone(), shared_chk.clone()).await;
-        let _ = ensure_twitch_user_id(&shared_chk).await;
-        super::profile_images::spawn_refresh_current(app_chk, shared_chk);
+        let Ok(wake) = shared.auth.lock().map(|inner| inner.validation.clone()) else {
+            return;
+        };
+        let mut timer = validation_timer();
+        timer.tick().await;
+        verify_disk(&app, &shared).await;
+        let _ = ensure_twitch_user_id(&shared).await;
+        super::profile_images::spawn_refresh_current(app.clone(), shared.clone());
+        loop {
+            tokio::select! {
+                _ = timer.tick() => {},
+                _ = wake.notified() => {},
+            }
+            verify_disk(&app, &shared).await;
+        }
     });
     Ok(())
+}
+
+fn validation_timer() -> tokio::time::Interval {
+    let mut timer = tokio::time::interval(Duration::from_secs(3600));
+    timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    timer
 }
 
 pub fn emit(app: &AppHandle, shared: &Shared) {
@@ -314,19 +333,13 @@ pub fn resolved_twitch_user_id(shared: &Shared) -> Option<String> {
         .map(str::to_string)
 }
 
-pub fn set_cached_twitch_user_id(shared: &Shared, user_id: String) {
-    if !valid_twitch_user_id(&user_id) {
-        return;
-    }
-    let Ok(mut inner) = shared.auth.lock() else {
-        return;
-    };
+fn cache_id(inner: &mut AuthInner, user_id: String) {
     let already = inner.cached_user_id.as_deref() == Some(user_id.as_str())
-        && current_creds(&inner)
+        && current_creds(inner)
             .and_then(|c| c.user_id.as_deref())
             .is_some_and(|id| id == user_id);
     inner.cached_user_id = Some(user_id.clone());
-    if let Some(disk) = current_creds_mut(&mut inner) {
+    if let Some(disk) = current_creds_mut(inner) {
         disk.user_id = Some(user_id);
     }
     if already || env_login_token().is_some() || inner.accounts.is_empty() {
@@ -355,27 +368,36 @@ pub async fn ensure_twitch_user_id(shared: &Shared) -> Option<String> {
     if let Some(id) = resolved_twitch_user_id(shared) {
         return Some(id);
     }
-    let token = oauth_token(shared)?;
+    let (login, token) = resolved_login_token(shared)?;
     let client_id = resolved_client_id(shared);
     if client_id.trim().is_empty() || client_id == "YOUR_API_KEY_HERE" {
         return None;
     }
-    let mut login_hint = resolved_login_token(shared).map(|(l, _)| l);
-    if let Ok(validated) = validate_token(&http_client(), &token).await {
-        apply_scope_check(shared, &validated.scopes);
-        if let Some(uid) = validated.user_id {
-            set_cached_twitch_user_id(shared, uid.clone());
-            return Some(uid);
+    let validated = validate_token(&http_client(), &token).await.ok();
+    let uid = match validated.as_ref().and_then(|v| v.user_id.clone()) {
+        Some(id) => id,
+        None => {
+            super::helix::fetch_user_profile(&login, Some(&token), &client_id)
+                .await?
+                .id
         }
-        login_hint = Some(validated.login);
-    }
-    let login = login_hint?;
-    let profile = super::helix::fetch_user_profile(&login, Some(&token), &client_id).await?;
-    if !valid_twitch_user_id(&profile.id) {
+    };
+    if !valid_twitch_user_id(&uid) {
         return None;
     }
-    set_cached_twitch_user_id(shared, profile.id.clone());
-    Some(profile.id)
+    let mut inner = shared.auth.lock().ok()?;
+    if env_login_token().is_some() {
+        inner.cached_user_id = Some(uid.clone());
+    } else {
+        if !current_creds(&inner).is_some_and(|c| c.token == token) {
+            return None;
+        }
+        cache_id(&mut inner, uid.clone());
+    }
+    if let Some(v) = validated {
+        inner.scopes_incomplete = !scopes_cover_device(&v.scopes);
+    }
+    Some(uid)
 }
 
 pub fn resolved_client_id(shared: &Shared) -> String {
@@ -777,44 +799,15 @@ pub async fn remove_account(app: AppHandle, shared: Shared, login: String) -> Re
     Ok(())
 }
 
-pub async fn reject_session(app: AppHandle, shared: Shared, message: &str) {
-    if env_login_token().is_some() {
-        {
-            if let Ok(mut inner) = shared.auth.lock() {
-                inner.last_message = Some(message.to_string());
-            }
-        }
-        emit(&app, &shared);
-        return;
+pub fn request_validation(shared: &Shared) {
+    if let Ok(inner) = shared.auth.lock() {
+        inner.validation.notify_one();
     }
-    let current = shared
-        .auth
-        .lock()
-        .ok()
-        .and_then(|inner| inner.current_login.clone());
-    let Some(login) = current else {
-        if let Ok(mut inner) = shared.auth.lock() {
-            inner.last_message = Some(message.to_string());
-        }
-        emit(&app, &shared);
-        return;
-    };
-    if let Err(e) = remove_account(app.clone(), shared.clone(), login).await {
-        if let Ok(mut inner) = shared.auth.lock() {
-            inner.last_message = Some(e.message);
-        }
-        emit(&app, &shared);
-        return;
-    }
-    if let Ok(mut inner) = shared.auth.lock() {
-        inner.last_message = Some(message.to_string());
-    }
-    emit(&app, &shared);
 }
 
 async fn after_identity_change(shared: &Shared) {
     if let Ok(mut inner) = shared.auth.lock() {
-        // Clear until validate/apply_scope_check; avoids stale banner across accounts.
+        inner.validation.notify_one();
         inner.scopes_incomplete = false;
     }
     let _ = ensure_twitch_user_id(shared).await;
@@ -951,44 +944,70 @@ async fn persist_and_relogin(
     true
 }
 
-async fn verify_disk(app: AppHandle, shared: Shared) {
+fn same_session(inner: &AuthInner, generation: u64, token: &str) -> bool {
+    inner.poll_gen == generation && current_creds(inner).is_some_and(|c| c.token == token)
+}
+
+fn expire_session(inner: &mut AuthInner, generation: u64, token: &str) -> bool {
+    if !same_session(inner, generation, token) {
+        return false;
+    }
+    inner.accounts.retain(|c| c.token != token);
+    inner.current_login = inner.accounts.first().map(|c| c.login.clone());
+    inner.cached_user_id = current_creds(inner).and_then(|c| c.user_id.clone());
+    inner.scopes_incomplete = false;
+    inner.last_message = Some("auth.sessionExpired".into());
+    true
+}
+
+async fn verify_disk(app: &AppHandle, shared: &Shared) {
     if env_login_token().is_some() {
-        let _ = ensure_twitch_user_id(&shared).await;
-        // ensure_twitch_user_id may set scopesIncomplete; push to UI.
-        emit(&app, &shared);
         return;
     }
-    let (token, gen, login) = match shared.auth.lock() {
-        Ok(inner) => match current_creds(&inner) {
-            Some(c) => (c.token.clone(), inner.poll_gen, c.login.clone()),
-            None => return,
-        },
-        Err(_) => return,
+    let (token, generation) = {
+        let Ok(inner) = shared.auth.lock() else {
+            return;
+        };
+        let Some(c) = current_creds(&inner) else {
+            return;
+        };
+        (c.token.clone(), inner.poll_gen)
     };
-    match validate_token(&http_client(), &token).await {
-        Ok(validated) => {
-            apply_scope_check(&shared, &validated.scopes);
-            if let Some(uid) = validated.user_id {
-                set_cached_twitch_user_id(&shared, uid);
-            } else {
-                let _ = ensure_twitch_user_id(&shared).await;
-            }
-            emit(&app, &shared);
+    let result = validate_token(&http_client(), &token).await;
+    {
+        let Ok(mut inner) = shared.auth.lock() else {
+            return;
+        };
+        if !same_session(&inner, generation, &token) {
+            return;
         }
-        Err(ValidateError::Invalid(_)) => {
-            let still = shared.auth.lock().ok().is_some_and(|inner| {
-                inner.poll_gen == gen
-                    && current_creds(&inner).is_some_and(|c| c.login == login && c.token == token)
-            });
-            if still {
-                reject_session(app, shared, "saved login is invalid").await;
+        match result {
+            Ok(validated) => {
+                inner.scopes_incomplete = !scopes_cover_device(&validated.scopes);
+                if let Some(uid) = validated.user_id {
+                    cache_id(&mut inner, uid);
+                }
+                drop(inner);
+                emit(app, shared);
+                return;
             }
-        }
-        Err(ValidateError::Transient(_)) => {
-            // Offline / DNS / 5xx must not wipe a saved OAuth session.
-            emit(&app, &shared);
+            Err(ValidateError::Transient(_)) => return,
+            Err(ValidateError::Invalid(_)) => {
+                expire_session(&mut inner, generation, &token);
+                let store = AuthStore {
+                    accounts: inner.accounts.clone(),
+                    current_login: inner.current_login.clone(),
+                };
+                // A failed disk write cannot make a revoked token usable again.
+                if persist_store_or_remove(&inner.path, &store).is_err() {
+                    eprintln!("Failed to persist expired session removal");
+                }
+            }
         }
     }
+    emit(app, shared);
+    after_identity_change(shared).await;
+    emit(app, shared);
 }
 
 fn finish_pending(app: &AppHandle, shared: &Shared, gen: u64, message: Option<&str>) {
@@ -1169,7 +1188,7 @@ fn apply_scope_check(shared: &Shared, scopes: &[String]) {
 
 #[derive(Debug, Clone)]
 enum ValidateError {
-    /// Token rejected by Twitch (401/403) or malformed validate payload.
+    /// Twitch confirmed the token is invalid.
     Invalid(String),
     /// Network / timeout / 5xx — must not wipe disk session.
     Transient(String),
@@ -1180,6 +1199,15 @@ impl std::fmt::Display for ValidateError {
         match self {
             Self::Invalid(m) | Self::Transient(m) => write!(f, "{m}"),
         }
+    }
+}
+
+fn validation_error(status: u16) -> ValidateError {
+    let message = format!("validate: HTTP {status}");
+    if status == 401 {
+        ValidateError::Invalid(message)
+    } else {
+        ValidateError::Transient(message)
     }
 }
 
@@ -1208,7 +1236,7 @@ async fn validate_token(
                             .trim()
                             .to_lowercase();
                         if !valid_login(&login) {
-                            return Err(ValidateError::Invalid("validate: invalid login".into()));
+                            return Err(ValidateError::Transient("validate: invalid login".into()));
                         }
                         let user_id = v
                             .get("user_id")
@@ -1230,32 +1258,11 @@ async fn validate_token(
                             scopes,
                         });
                     }
-                    Ok(v) => {
-                        let msg = v
-                            .get("message")
-                            .and_then(serde_json::Value::as_str)
-                            .unwrap_or("validate error")
-                            .to_string();
-                        last = if status.as_u16() == 401
-                            || status.as_u16() == 403
-                            || status.is_client_error()
-                        {
-                            ValidateError::Invalid(format!("validate: {msg}"))
-                        } else {
-                            ValidateError::Transient(format!("validate: {msg}"))
-                        };
-                    }
-                    Err(e) => {
-                        let brief = super::http_client::format_reqwest_error_brief(&e);
-                        last = if status.as_u16() == 401 || status.as_u16() == 403 {
-                            ValidateError::Invalid(format!("validate: {brief}"))
-                        } else if status.is_server_error() || status.as_u16() == 429 {
-                            ValidateError::Transient(format!("validate: {brief}"))
-                        } else if status.is_client_error() {
-                            ValidateError::Invalid(format!("validate: {brief}"))
-                        } else {
-                            ValidateError::Transient(format!("validate: {brief}"))
-                        };
+                    _ => {
+                        last = validation_error(status.as_u16());
+                        if matches!(last, ValidateError::Invalid(_)) {
+                            return Err(last);
+                        }
                     }
                 }
             }
@@ -1524,6 +1531,58 @@ fn http_client() -> reqwest::Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn validation_starts_immediately_and_skips_missed_hours() {
+        let mut timer = validation_timer();
+        assert_eq!(timer.period(), Duration::from_secs(3600));
+        assert_eq!(
+            timer.missed_tick_behavior(),
+            tokio::time::MissedTickBehavior::Skip
+        );
+        tokio::time::timeout(Duration::from_secs(1), timer.tick())
+            .await
+            .unwrap();
+        assert!(tokio::time::timeout(Duration::from_millis(5), timer.tick())
+            .await
+            .is_err());
+    }
+
+    #[test]
+    fn only_unauthorized_expires_session() {
+        for code in [200, 400, 403, 408, 429, 500, 503] {
+            assert!(matches!(
+                validation_error(code),
+                ValidateError::Transient(_)
+            ));
+        }
+        assert!(matches!(validation_error(401), ValidateError::Invalid(_)));
+    }
+
+    #[test]
+    fn expiry_is_bound_to_current_session() {
+        let mut inner = AuthInner::default();
+        for login in ["alpha", "beta"] {
+            inner.accounts.push(StoredCreds {
+                login: login.into(),
+                token: format!("fixture-{login}"),
+                client_id: String::new(),
+                user_id: None,
+            });
+        }
+        assert!(!expire_session(&mut inner, 0, "fixture-alpha"));
+        inner.current_login = Some("beta".into());
+        assert!(!expire_session(&mut inner, 0, "fixture-alpha"));
+        inner.current_login = Some("alpha".into());
+        inner.poll_gen = 1;
+        assert!(!expire_session(&mut inner, 0, "fixture-alpha"));
+        assert_eq!(inner.accounts.len(), 2);
+        assert!(expire_session(&mut inner, 1, "fixture-alpha"));
+        assert_eq!(inner.current_login.as_deref(), Some("beta"));
+        assert!(expire_session(&mut inner, 1, "fixture-beta"));
+        assert!(inner.current_login.is_none());
+        assert_eq!(inner.last_message.as_deref(), Some("auth.sessionExpired"));
+    }
 
     #[test]
     fn oauth_url_allowlist() {

@@ -28,6 +28,7 @@ export const ru: Record<MessageKey, string> = {
   "auth.paste.label": "код входа Chatterino",
   "auth.import": "Вставить код",
   "auth.device.code": "код: {code}",
+  "auth.sessionExpired": "Срок действия сессии Twitch истек или доступ отозван. Войдите снова.",
   "auth.device.pasteHint":
     "Войдите на chatterino.com/client_login, скопируйте строку и вставьте сюда",
   "auth.menu.settings": "Настройки",

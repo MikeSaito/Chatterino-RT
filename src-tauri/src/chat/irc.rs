@@ -807,11 +807,8 @@ fn dispatch_line(
             if let ChatEvent::Notice { msg_id, text, .. } = &event {
                 let mid = msg_id.as_deref().unwrap_or("");
                 if is_login_failure(&channel, mid, text) {
-                    let app2 = app.clone();
-                    let shared2 = shared.clone();
-                    tauri::async_runtime::spawn(async move {
-                        auth::reject_session(app2, shared2, "IRC login rejected").await;
-                    });
+                    // An old socket may report failure after an account switch.
+                    auth::request_validation(shared);
                 }
                 if wanted.contains(&channel) && is_join_failure(mid) {
                     emit_status(app, ChatConnState::Error, Some(&channel), Some(text));
