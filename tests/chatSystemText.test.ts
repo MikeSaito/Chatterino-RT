@@ -166,6 +166,21 @@ assert(
   `bits: ${bits.text}`,
 );
 
+const trial = { displayName: "Ann", login: "ann", isFreeTrial: true };
+for (const msgId of ["sub", "resub", "sharedchatnotice"]) {
+  const line = usernoticeFormatted({
+    msgId, systemText: "fallback",
+    params: { ...trial, sourceMsgId: msgId === "sharedchatnotice" ? "sub" : undefined },
+  });
+  assert(line.text === "Ann started a free trial subscription.", line.text);
+  assert(line.mentions.length === 1, "trial author remains clickable");
+}
+for (const sourceMsgId of [undefined, "future"]) {
+  const line = usernoticeFormatted({
+    msgId: "sharedchatnotice", systemText: "fallback", params: { sourceMsgId },
+  });
+  assert(line.text === "fallback", "unknown shared notice keeps Twitch text");
+}
 const multi = usernoticeFormatted({
   systemText: "x",
   login: "ann",
@@ -184,6 +199,10 @@ assert(
 );
 
 setLocale("ru");
+assert(
+  usernoticeFormatted({ msgId: "sub", systemText: "", params: trial }).text.includes("пробную подписку"),
+  "trial subscription in Russian",
+);
 assert(
   clearchatText("bob", 60) === "bob тайм-аут 1m",
   `clearchat ru: ${clearchatText("bob", 60)}`,

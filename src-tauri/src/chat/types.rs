@@ -193,6 +193,10 @@ pub struct NickPaint {
 #[serde(rename_all = "camelCase")]
 pub struct UsernoticeParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_msg_id: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_free_trial: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub login: Option<String>,

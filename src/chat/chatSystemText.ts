@@ -185,12 +185,19 @@ export function usernoticeFormatted(opts: {
   msgId?: string;
   params?: UsernoticeParams;
 }): FormattedSystemLine {
-  const msgId = (opts.msgId ?? "").toLowerCase();
+  const outerId = (opts.msgId ?? "").toLowerCase();
   const p = opts.params;
+  const msgId = outerId === "sharedchatnotice" ? p?.sourceMsgId?.toLowerCase() || outerId : outerId;
   const mentions: MentionSpan[] = [];
   let text = opts.systemText;
 
-  if (msgId === "announcement") {
+  if ((msgId === "sub" || msgId === "resub") && p?.isFreeTrial) {
+    const name = displayOf(p, opts.login);
+    if (name) {
+      text = t("chat.usernotice.freeTrial", { name });
+      if (p.login || opts.login) pushMention(mentions, text, name, p.login || opts.login || "");
+    }
+  } else if (msgId === "announcement") {
     text = t("chat.usernotice.announcement");
   } else if (msgId === "bitsbadgetier" && p?.bitsThreshold !== undefined) {
     const name = displayOf(p, opts.login);

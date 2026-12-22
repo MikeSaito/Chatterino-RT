@@ -27,6 +27,8 @@ export type MentionSpan = {
 
 /** Parsed USERNOTICE msg-param-* (from Rust). */
 export type UsernoticeParams = {
+  sourceMsgId?: string;
+  isFreeTrial?: boolean;
   displayName?: string;
   login?: string;
   userId?: string;

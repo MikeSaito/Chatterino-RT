@@ -1290,6 +1290,60 @@ mod tests {
     }
 
     #[test]
+    fn parses_trial_and_shared_usernotice_without_replacing_outer_id() {
+        for (outer, extra, trial, source) in [
+            ("sub", ";msg-param-is-free-trial=true", true, None),
+            ("resub", ";msg-param-is-free-trial=1", true, None),
+            ("sub", ";msg-param-is-free-trial=false", false, None),
+            ("sub", "", false, None),
+            (
+                "sharedchatnotice",
+                ";source-msg-id=resub;msg-param-is-free-trial=true",
+                true,
+                Some("resub"),
+            ),
+            (
+                "sharedchatnotice",
+                ";source-msg-id=raid;msg-param-is-free-trial=true",
+                false,
+                Some("raid"),
+            ),
+            (
+                "sharedchatnotice",
+                ";source-msg-id=future",
+                false,
+                Some("future"),
+            ),
+        ] {
+            let line = format!(
+                "@id=u1;msg-id={outer}{extra};system-msg=notice :tmi.twitch.tv USERNOTICE #alpha"
+            );
+            let ParsedLine::Event {
+                event:
+                    ChatEvent::Usernotice {
+                        msg_id,
+                        params: Some(p),
+                        ..
+                    },
+                ..
+            } = parse_line(&line, 1)
+            else {
+                panic!("{line}")
+            };
+            assert_eq!(msg_id.as_deref(), Some(outer));
+            assert_eq!(p.is_free_trial, trial);
+            assert_eq!(p.source_msg_id.as_deref(), source);
+            let wire = serde_json::to_value(&p).unwrap();
+            assert_eq!(wire.get("isFreeTrial").is_some(), trial);
+            assert_eq!(wire.get("sourceMsgId").and_then(|v| v.as_str()), source);
+            assert_eq!(
+                serde_json::from_value::<super::super::types::UsernoticeParams>(wire).unwrap(),
+                p
+            );
+        }
+    }
+
+    #[test]
     fn parses_usernotice_subgift_params() {
         let line = "@badge-info=;badges=;color=#FFF;display-name=Gifter;emotes=;id=u2;login=gifter;msg-id=subgift;msg-param-gift-months=3;msg-param-months=3;msg-param-recipient-display-name=Bob;msg-param-recipient-id=2;msg-param-recipient-user-name=bob;msg-param-sender-count=10;msg-param-sub-plan=1000;room-id=1;subscriber=1;system-msg=Gifter\\sgifted;tmi-sent-ts=10;user-id=1;user-type= :tmi.twitch.tv USERNOTICE #xqc";
         match parse_line(line, 3) {

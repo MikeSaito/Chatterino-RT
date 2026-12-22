@@ -14,7 +14,19 @@ pub fn parse_usernotice_params(
     msg_id: Option<&str>,
 ) -> Option<UsernoticeParams> {
     let id = msg_id?.to_ascii_lowercase();
+    let source_msg_id = get("source-msg-id").filter(|s| !s.is_empty());
+    let id = if id == "sharedchatnotice" {
+        source_msg_id.as_deref().unwrap_or(&id).to_ascii_lowercase()
+    } else {
+        id
+    };
     let mut p = UsernoticeParams {
+        is_free_trial: matches!(id.as_str(), "sub" | "resub")
+            && matches!(
+                get("msg-param-is-free-trial").as_deref(),
+                Some("true" | "1")
+            ),
+        source_msg_id,
         display_name: get("display-name"),
         user_id: get("user-id"),
         color: get("color"),
@@ -63,7 +75,7 @@ pub fn parse_usernotice_params(
             | "modiversary"
             | "announcement"
     );
-    if known {
+    if known || p.source_msg_id.is_some() {
         Some(p)
     } else {
         // Still useful for mention coloring of display-name on generic notices.

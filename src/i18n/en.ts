@@ -106,6 +106,7 @@ export const en = {
   "chat.clearmsg.deleted": "A message from {login} was deleted: {body}",
   "chat.whisper.prefix": "Whisper: ",
   "chat.notice.timedOut": "You are timed out for {duration}.",
+  "chat.usernotice.freeTrial": "{name} started a free trial subscription.",
   "chat.usernotice.announcement": "Announcement",
   "chat.usernotice.anonymousGifter": "An anonymous user",
   "chat.usernotice.bitsBadge": "{name} just earned a new {threshold} Bits badge!",

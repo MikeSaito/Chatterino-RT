@@ -112,6 +112,7 @@ export const ru: Record<MessageKey, string> = {
   "chat.clearmsg.deleted": "Сообщение от {login} удалено: {body}",
   "chat.whisper.prefix": "Шёпот: ",
   "chat.notice.timedOut": "Ваш тайм-аут: {duration}.",
+  "chat.usernotice.freeTrial": "{name} оформил пробную подписку.",
   "chat.usernotice.announcement": "Объявление",
   "chat.usernotice.anonymousGifter": "Анонимный пользователь",
   "chat.usernotice.bitsBadge": "{name} получил новый значок Bits {threshold}!",
