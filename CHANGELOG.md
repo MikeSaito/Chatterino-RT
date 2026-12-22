@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.2
+
+- Check your saved Twitch session at startup and every hour. If access expires or is revoked, the app prompts you to sign in again. Temporary network errors and rate limits keep you signed in.
+- Show free trial subscriptions in chat and use the original event type for shared chat notices.
+- Update Tokio, the file dialog library and Fluent UI theme tokens.
+
 ## 2.1.1
 
 - Update the chat renderer to PixiJS 8.23.0 and the in-app updater to Tauri Updater 2.14.1.
